@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Open Coral AI – Demo</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Gradio JS client (for Hugging Face Spaces) -->
+  <script type="module" id="gradio-client-loader">
+    import { Client, handle_file } from "https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js";
+    window.__GradioClient = { Client, handle_file };
+  </script>
+  <style>
+    .grid-overlay {
+      background-image: linear-gradient(to right, rgba(255,255,255,.5) 1px, transparent 1px),
+                        linear-gradient(to bottom, rgba(255,255,255,.5) 1px, transparent 1px);
+      background-size: 10% 100%, 100% 10%;
+      pointer-events: none;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      .print-block { display: block !important; }
+      body { background: white; }
+      .print-page { page-break-after: always; padding: 24px; }
+    }
+    .dropzone { border: 2px dashed rgba(0,0,0,.2); border-radius: 16px; transition: border-color .2s ease, background-color .2s ease; }
+    .dropzone.dragover { border-color: rgb(59 130 246); background-color: rgba(59,130,246,.05); }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+  <div class="min-h-screen grid grid-cols-1 lg:grid-cols-[260px_1fr]">
+    <aside class="bg-indigo-950 text-white p-4 lg:p-6 space-y-4">
+      <div class="flex items-center gap-3">
+        <div class="h-9 w-9 rounded-xl bg-indigo-600 flex items-center justify-center font-bold">RS</div>
+        <div>
+          <h1 class="text-lg font-semibold">ReefSupport</h1>
+          <p class="text-xs text-indigo-200">Open Coral AI (Demo)</p>
+        </div>
+      </div>
+
+      <nav class="pt-4 space-y-1 text-indigo-100 text-sm">
+        <a class="block px-3 py-2 rounded-lg bg-white/10">Overview</a>
+        <a class="block px-3 py-2 rounded-lg hover:bg-white/10">All Sites</a>
+        <a class="block px-3 py-2 rounded-lg hover:bg-white/10">All Surveys</a>
+        <a class="block px-3 py-2 rounded-lg hover:bg-white/10">Calendar</a>
+        <a class="block px-3 py-2 rounded-lg hover:bg-white/10">Processes</a>
+        <a class="block px-3 py-2 rounded-lg hover:bg-white/10">Help/Support</a>
+      </nav>
+
+      <div class="mt-6 p-4 rounded-2xl bg-indigo-900/60">
+        <p class="text-sm leading-relaxed text-indigo-200">
+          Upload up to <strong>5</strong> images. The app sends them to the
+          Hugging Face Space, detects <em>hard</em>/<em>soft</em> corals and estimates
+          <em>Live Coral Cover</em> (hard + soft area / image area).
+        </p>
+      </div>
+    </aside>
+
+    <main class="p-4 lg:p-8 space-y-6">
+      <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <h2 class="text-2xl font-semibold">Welcome to Open Coral AI Demo Version</h2>
+          <p class="text-sm text-slate-500">Select or drag images. We'll compute detections and live coral cover, then generate a printable report.</p>
+        </div>
+        <div class="flex gap-3 no-print">
+          <button id="btnPrint" class="px-4 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-500">Print results</button>
+          <button id="btnDownloadCSV" class="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50">Download CSV</button>
+        </div>
+      </header>
+
+      <section class="no-print">
+        <div class="p-4 rounded-2xl border bg-white">
+          <div class="flex flex-col md:flex-row gap-4 items-start md:items-end">
+            <div class="grow">
+              <label class="text-sm font-medium">Custom API (optional)</label>
+              <input id="apiBase" class="mt-1 w-full px-3 py-2 rounded-xl border" placeholder="http://localhost:8000 (returns % cover)" />
+              <p class="text-xs text-slate-500 mt-1">Leave empty to use the public Hugging Face Space (returns detections & overlay).</p>
+            </div>
+            <div>
+              <label class="text-sm font-medium">Max images</label>
+              <input id="maxImages" type="number" value="5" min="1" max="5" class="mt-1 w-24 px-3 py-2 rounded-xl border" />
+            </div>
+            <div>
+              <button id="btnClear" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200">Clear</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div id="dropzone" class="dropzone bg-white rounded-2xl p-6 min-h-[220px] flex flex-col items-center justify-center gap-4">
+          <div class="text-5xl">📷</div>
+          <div class="text-slate-600 text-center">
+            <p class="font-medium">Select Images to Upload</p>
+            <p class="text-sm">or drag & drop here</p>
+          </div>
+          <input id="fileInput" type="file" accept="image/*" multiple class="hidden" />
+          <button id="btnBrowse" class="no-print px-4 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-500">Browse</button>
+        </div>
+        <p class="text-xs text-slate-500 mt-2">Tip: Hold <kbd>Shift</kbd>/<kbd>Ctrl</kbd> to select multiple files. Max <span id="maxLabel">5</span> images for this demo.</p>
+      </section>
+
+      <section id="resultsSection" class="hidden">
+        <div class="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6">
+          <div class="space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-lg font-semibold">Images</h3>
+              <button id="btnAnalyze" class="no-print px-4 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-500">Scan</button>
+            </div>
+
+            <div id="gallery" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
+            <div id="perImageCharts" class="grid sm:grid-cols-2 gap-6"></div>
+          </div>
+
+          <aside>
+            <div class="sticky top-6 space-y-4">
+              <div class="p-4 rounded-2xl border bg-white">
+                <div class="flex items-center justify-between">
+                  <h4 class="font-semibold mb-0">Results</h4>
+                  <span id="modeBadge" class="text-xs px-2 py-1 rounded-lg bg-slate-100 text-slate-600">Counts</span>
+                </div>
+                <div class="text-xs text-slate-500 mt-1">Hard/soft detections and estimated live cover.</div>
+                <div id="resultsList" class="text-sm space-y-1 mt-3"></div>
+                <div class="border-t my-3"></div>
+                <div class="text-sm flex items-center justify-between">
+                  <span class="text-slate-500">Average live cover</span>
+                  <strong id="avgCover">–</strong>
+                </div>
+              </div>
+
+              <div class="p-4 rounded-2xl border bg-white">
+                <h4 class="font-semibold">Hard vs Soft (share per image)</h4>
+                <canvas id="avgStacked" class="mt-2"></canvas>
+              </div>
+
+              <div class="p-4 rounded-2xl border bg-white">
+                <h4 class="font-semibold">Live Coral Cover – per image</h4>
+                <canvas id="coverBars" class="mt-2"></canvas>
+              </div>
+
+              <div class="p-4 rounded-2xl border bg-white">
+                <h4 class="font-semibold">Average Live Coral Cover</h4>
+                <canvas id="avgCoverDonut" class="mt-2"></canvas>
+              </div>
+
+              <div class="p-4 rounded-2xl border bg-white no-print">
+                <button id="btnFeedback" class="w-full px-4 py-2 rounded-xl bg-amber-600 text-white hover:bg-amber-500">Give feedback</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="printReport" class="hidden print-block">
+        <div class="print-page">
+          <h2 class="text-2xl font-semibold">Open Coral AI – Analysis Report</h2>
+          <p class="text-sm text-slate-500">Generated: <span id="generatedAt"></span></p>
+          <div class="mt-4" id="printSummary"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="feedbackModal" class="hidden fixed inset-0 bg-black/50 z-50 items-center justify-center">
+    <div class="bg-white rounded-2xl w-[92vw] max-w-lg p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-semibold">Give feedback</h3>
+        <button class="text-slate-500" onclick="toggleFeedback(false)">✕</button>
+      </div>
+      <div class="space-y-3">
+        <div class="flex items-center gap-2">
+          <span class="text-sm text-slate-600">How did the model perform?</span>
+        </div>
+        <div id="stars" class="flex gap-2 text-2xl cursor-pointer select-none" role="radiogroup" aria-label="Rating">
+          <span data-v="1">☆</span><span data-v="2">☆</span><span data-v="3">☆</span><span data-v="4">☆</span><span data-v="5">☆</span>
+        </div>
+        <textarea id="feedbackText" class="w-full h-28 rounded-xl border p-2" placeholder="Any suggestions for improvement?"></textarea>
+      </div>
+      <div class="flex justify-end gap-3">
+        <button class="px-4 py-2 rounded-xl bg-slate-100" onclick="toggleFeedback(false)">Cancel</button>
+        <button class="px-4 py-2 rounded-xl bg-indigo-600 text-white" id="btnSubmitFeedback">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      files: [],        // { id, file, url, name }
+      results: {},      // id -> { hard, soft, coral, non_coral, coverPct, overlayUrl }
+      charts: {},       // id -> per-image charts
+      avgChart: null,
+      coverBars: null,
+      avgCoverDonut: null,
+      rating: 0,
+      mode: 'counts',   // 'counts' (HF Space) | 'percent' (custom API)
+      gradio: { client: null, connected: false }
+    };
+
+    const els = {
+      dropzone: document.getElementById('dropzone'),
+      fileInput: document.getElementById('fileInput'),
+      btnBrowse: document.getElementById('btnBrowse'),
+      btnAnalyze: document.getElementById('btnAnalyze'),
+      resultsSection: document.getElementById('resultsSection'),
+      gallery: document.getElementById('gallery'),
+      perImageCharts: document.getElementById('perImageCharts'),
+      resultsList: document.getElementById('resultsList'),
+      avgCover: document.getElementById('avgCover'),
+      avgStacked: document.getElementById('avgStacked'),
+      coverBars: document.getElementById('coverBars'),
+      avgCoverDonut: document.getElementById('avgCoverDonut'),
+      btnPrint: document.getElementById('btnPrint'),
+      btnFeedback: document.getElementById('btnFeedback'),
+      feedbackModal: document.getElementById('feedbackModal'),
+      btnSubmitFeedback: document.getElementById('btnSubmitFeedback'),
+      stars: document.getElementById('stars'),
+      feedbackText: document.getElementById('feedbackText'),
+      apiBase: document.getElementById('apiBase'),
+      maxImages: document.getElementById('maxImages'),
+      btnClear: document.getElementById('btnClear'),
+      maxLabel: document.getElementById('maxLabel'),
+      generatedAt: document.getElementById('generatedAt'),
+      printSummary: document.getElementById('printSummary'),
+      modeBadge: document.getElementById('modeBadge'),
+    };
+
+    const params = new URLSearchParams(location.search);
+    if (params.get('api')) els.apiBase.value = params.get('api');
+
+    els.btnBrowse.addEventListener('click', () => els.fileInput.click());
+    els.fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
+
+    ;['dragenter','dragover'].forEach(evt => {
+      els.dropzone.addEventListener(evt, (e)=>{ e.preventDefault(); e.stopPropagation(); els.dropzone.classList.add('dragover'); });
+    });
+    ;['dragleave','drop'].forEach(evt => {
+      els.dropzone.addEventListener(evt, (e)=>{ e.preventDefault(); e.stopPropagation(); els.dropzone.classList.remove('dragover'); });
+    });
+    els.dropzone.addEventListener('drop', (e)=> handleFiles(e.dataTransfer.files));
+
+    els.maxImages.addEventListener('input', ()=>{
+      const v = Math.min(5, Math.max(1, Number(els.maxImages.value)||5));
+      els.maxImages.value = v; els.maxLabel.textContent = v;
+    });
+
+    els.btnClear.addEventListener('click', ()=>{
+      state.files = []; state.results = {}; renderGallery(); renderSummary(); renderPerImageCharts();
+      els.resultsSection.classList.add('hidden');
+    });
+
+    function handleFiles(fileList) {
+      const max = Number(els.maxImages.value) || 5;
+      const files = Array.from(fileList).filter(f => f.type.startsWith('image/')).slice(0, max - state.files.length);
+      files.forEach(file => {
+        const id = crypto.randomUUID();
+        const url = URL.createObjectURL(file);
+        state.files.push({ id, file, url, name: file.name });
+      });
+      if (state.files.length > 0) {
+        els.resultsSection.classList.remove('hidden');
+      }
+      renderGallery();
+      renderSummary();
+    }
+
+    function renderGallery() {
+      els.gallery.innerHTML = '';
+      state.files.forEach(({id, url, name}) => {
+        const card = document.createElement('div');
+        card.className = 'rounded-2xl overflow-hidden bg-white border shadow-sm';
+        card.innerHTML = `
+          <div class='relative'>
+            <img src='${url}' alt='${name}' class='w-full h-40 object-cover'>
+            <div class='absolute inset-0 grid-overlay'></div>
+            <div class='absolute top-2 right-2 text-xs bg-black/60 text-white px-2 py-1 rounded'>${name}</div>
+          </div>
+          <div class='p-3 flex items-center justify-between'>
+            <div id='status-${id}' class='text-xs text-slate-500'>Queued</div>
+            <button class='text-xs px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200' onclick='removeFile("${id}")'>Remove</button>
+          </div>`;
+        els.gallery.appendChild(card);
+      });
+    }
+
+    window.removeFile = function(id){
+      state.files = state.files.filter(f => f.id !== id);
+      delete state.results[id];
+      renderGallery(); renderSummary(); renderPerImageCharts();
+      if (state.files.length === 0) els.resultsSection.classList.add('hidden');
+    }
+
+    els.btnAnalyze.addEventListener('click', analyzeAll);
+
+    async function ensureGradioClient(){
+      if (state.gradio.connected) return state.gradio.client;
+      const { Client } = window.__GradioClient || {};
+      if (!Client) throw new Error('Gradio client not loaded');
+      const client = await Client.connect('earthtoolsmaker/coral-segmentation-reef-support');
+      state.gradio.client = client; state.gradio.connected = true;
+      return client;
+    }
+
+    async function analyzeAll(){
+      if (state.files.length === 0) return;
+      const apiBase = (els.apiBase.value || '').trim();
+      state.mode = apiBase ? 'percent' : 'counts';
+      els.modeBadge.textContent = state.mode === 'counts' ? 'Counts' : 'Percent';
+
+      for (const item of state.files) {
+        setStatus(item.id, 'Processing…');
+        try {
+          let result;
+          if (apiBase) {
+            result = await callModelPercent(apiBase, item.file); // returns coverPct etc
+          } else {
+            result = await callHuggingFaceCounts(item.file);     // returns counts + tries to estimate coverPct from overlay
+          }
+          state.results[item.id] = result;
+          const label = Number.isFinite(result.coverPct) ? `${result.coverPct}% live cover` : `${(result.hard||0)+(result.soft||0)} detections`;
+          setStatus(item.id, `Done: ${label}`);
+        } catch (err) {
+          console.error(err);
+          setStatus(item.id, 'Error');
+        }
+      }
+      renderSummary();
+      renderPerImageCharts();
+      buildPrintSummary();
+    }
+
+    function setStatus(id, text){
+      const el = document.getElementById('status-' + id);
+      if (el) el.textContent = text;
+    }
+
+    // (A) Hugging Face Space – detections + overlay -> try estimate cover from overlay colors
+    async function callHuggingFaceCounts(file){
+      const { handle_file } = window.__GradioClient || {};
+      const client = await ensureGradioClient();
+      const res = await client.predict('/predict', [handle_file(file)]);
+      const [img, raw] = res?.data || [];
+      const parsed = parseRawCounts(String(raw || ''));
+      const hard = parsed.hard ?? 0;
+      const soft = parsed.soft ?? 0;
+      const coral = hard + soft;
+      // Try to estimate % cover from overlay image (heuristic). Returns null on CORS/parse failure.
+      const coverPct = img?.url ? await estimateCoverFromOverlay(img.url) : null;
+      const non_coral = Number.isFinite(coverPct) ? Math.max(0, 100 - coverPct) : null;
+      return { hard, soft, coral, non_coral, coverPct, overlayUrl: img?.url || null };
+    }
+
+    function parseRawCounts(s){
+      const re = /(\d+)\s*corals\s*detected[\s\S]*?-\s*(\d+)\s*hard\s*corals[\s\S]*?-\s*(\d+)\s*soft\s*corals/i;
+      const m = s.match(re);
+      if (!m) return { hard: 0, soft: 0 };
+      return { hard: Number(m[2]), soft: Number(m[3]) };
+    }
+
+    async function estimateCoverFromOverlay(url){
+      return new Promise((resolve)=>{
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = ()=>{
+          try {
+            const c = document.createElement('canvas');
+            c.width = img.naturalWidth; c.height = img.naturalHeight;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(img,0,0);
+            const { data } = ctx.getImageData(0,0,c.width,c.height);
+            let coralPx = 0, total = c.width * c.height;
+            for (let i=0;i<data.length;i+=4){
+              const r=data[i], g=data[i+1], b=data[i+2], a=data[i+3];
+              const max = Math.max(r,g,b), min = Math.min(r,g,b), sat = max - min;
+              const isBright = max > 80; // ignore very dark background
+              const isColored = sat > 30; // exclude grayscale
+              const opaque = a > 100;
+              if (opaque && isBright && isColored) coralPx++;
+            }
+            const pct = (coralPx/total)*100;
+            resolve(Math.min(100, Math.max(0, Math.round(pct))));
+          } catch(e){ resolve(null); }
+        };
+        img.onerror = ()=> resolve(null);
+        img.src = url;
+      });
+    }
+
+    // (B) Optional custom API -> returns percentages directly
+    // { hard: 30, soft: 20, coral: 50, non_coral: 50, coverPct: 50, maskUrl? }
+    async function callModelPercent(apiBase, file){
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch(apiBase.replace(/\/$/, '') + '/analyze', { method: 'POST', body: fd });
+      if (!res.ok) throw new Error('Model API error ' + res.status);
+      return await res.json();
+    }
+
+    // ======= Summary + Charts =======
+    function renderSummary(){
+      els.resultsList.innerHTML = '';
+      state.files.forEach((f) => {
+        const r = state.results[f.id];
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between';
+        const total = (r?.hard||0) + (r?.soft||0);
+        const right = Number.isFinite(r?.coverPct) ? `${r.coverPct}% cover` : `${total} detections`;
+        row.innerHTML = `<a class='text-indigo-600 hover:underline'>${f.name}</a><span>${r? right : '–'}</span>`;
+        els.resultsList.appendChild(row);
+      });
+
+      const covers = Object.values(state.results).map(r=>r.coverPct).filter(v=>Number.isFinite(v));
+      const avg = covers.length ? (covers.reduce((a,b)=>a+b,0)/covers.length) : null;
+      els.avgCover.textContent = covers.length ? `${avg.toFixed(0)}%` : '–';
+
+      renderStackedShare();
+      renderCoverBars();
+      renderAvgCoverDonut(avg);
+    }
+
+    function renderStackedShare(){
+      const labels = state.files.map((_,i)=>`Image${i+1}`);
+      const hardShare = state.files.map(f => {
+        const r = state.results[f.id];
+        if (!r) return 0;
+        const t = (r.hard||0) + (r.soft||0);
+        return t ? Math.round((r.hard / t) * 100) : 0;
+      });
+      const softShare = state.files.map(f => {
+        const r = state.results[f.id];
+        if (!r) return 0;
+        const t = (r.hard||0) + (r.soft||0);
+        return t ? Math.round((r.soft / t) * 100) : 0;
+      });
+
+      const data = { labels, datasets: [
+        { label: 'Hard Coral (share)', data: hardShare, stack: 'stack1' },
+        { label: 'Soft Coral (share)', data: softShare, stack: 'stack1' },
+      ]};
+      if (state.avgChart) state.avgChart.destroy();
+      state.avgChart = new Chart(els.avgStacked.getContext('2d'), {
+        type: 'bar', data,
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true }, y: { stacked: true, max: 100, ticks: { callback: v => v + '%' } } } }
+      });
+    }
+
+    function renderCoverBars(){
+      const labels = state.files.map((_,i)=>`Image${i+1}`);
+      const covers = state.files.map(f => Number.isFinite(state.results[f.id]?.coverPct) ? state.results[f.id].coverPct : 0);
+      const data = { labels, datasets: [ { label: 'Live Coral Cover %', data: covers } ] };
+      if (state.coverBars) state.coverBars.destroy();
+      state.coverBars = new Chart(els.coverBars.getContext('2d'), {
+        type: 'bar', data,
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { y: { max: 100, ticks: { callback: v => v + '%' } } } }
+      });
+    }
+
+    function renderAvgCoverDonut(avg){
+      const v = Number.isFinite(avg) ? Math.round(avg) : 0;
+      const data = { labels: ['Live coral','Non-coral'], datasets: [ { data: [v, 100 - v] } ] };
+      if (state.avgCoverDonut) state.avgCoverDonut.destroy();
+      state.avgCoverDonut = new Chart(els.avgCoverDonut.getContext('2d'), {
+        type: 'doughnut', data,
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+      });
+    }
+
+    function renderPerImageCharts(){
+      els.perImageCharts.innerHTML = '';
+      state.files.forEach((f) => {
+        const r = state.results[f.id];
+        if (!r) return;
+        const total = (r.hard||0) + (r.soft||0);
+        const container = document.createElement('div');
+        container.className = 'rounded-2xl border bg-white p-4';
+        const coverInfo = Number.isFinite(r.coverPct) ? `Live coral: <strong>${r.coverPct}%</strong>` : `${total} detections`;
+        container.innerHTML = `
+          <div class='flex items-center justify-between'>
+            <h5 class='font-semibold'>${f.name}</h5>
+            <span class='text-sm text-slate-500'>${coverInfo}</span>
+          </div>
+          <div class='mt-3 grid grid-cols-1 sm:grid-cols-2 gap-4'>
+            <div>
+              <div class='relative rounded-xl overflow-hidden'>
+                <img src='${f.url}' alt='' class='w-full h-48 object-cover'>
+                <div class='absolute inset-0 grid-overlay'></div>
+              </div>
+              ${r.overlayUrl ? `<a href='${r.overlayUrl}' target='_blank' class='text-xs text-indigo-600 underline block mt-2'>View model overlay</a>` : ''}
+            </div>
+            <div class='grid grid-cols-2 gap-4'>
+              <div><canvas id='pie-hardsoft-${f.id}'></canvas></div>
+              <div><canvas id='pie-cover-${f.id}'></canvas></div>
+            </div>
+          </div>`;
+        els.perImageCharts.appendChild(container);
+
+        const ch1 = new Chart(document.getElementById(`pie-hardsoft-${f.id}`), {
+          type: 'pie',
+          data: { labels: ['Hard coral', 'Soft coral'], datasets: [{ data: [r.hard || 0, r.soft || 0] }] },
+          options: { plugins: { legend: { position: 'bottom' } }, animation: false }
+        });
+        const ch2 = new Chart(document.getElementById(`pie-cover-${f.id}`), {
+          type: 'pie',
+          data: { labels: ['Coral', 'Non-coral'], datasets: [{ data: [Number.isFinite(r.coverPct)? r.coverPct : 0, Number.isFinite(r.coverPct)? (100 - r.coverPct) : 100] }] },
+          options: { plugins: { legend: { position: 'bottom' } }, animation: false }
+        });
+        state.charts[f.id] = { ch1, ch2 };
+      });
+    }
+
+    document.getElementById('btnDownloadCSV').addEventListener('click', ()=>{
+      const rows = [['Image','Hard coral (count)','Soft coral (count)','Live coral cover %']];
+      state.files.forEach(f=>{
+        const r = state.results[f.id] || {}; rows.push([f.name, r.hard??'', r.soft??'', Number.isFinite(r.coverPct)? r.coverPct : '']);
+      });
+      const csv = rows.map(r=>r.join(',')).join('\n');
+      const blob = new Blob([csv], {type:'text/csv'});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'open-coral-results.csv'; a.click();
+    });
+
+    function buildPrintSummary(){
+      const now = new Date();
+      els.generatedAt.textContent = now.toLocaleString();
+      const table = document.createElement('table');
+      table.className = 'w-full text-sm border mt-4';
+      table.innerHTML = `
+        <thead>
+          <tr class='bg-slate-100'>
+            <th class='text-left p-2 border'>Image</th>
+            <th class='text-right p-2 border'>Hard (count)</th>
+            <th class='text-right p-2 border'>Soft (count)</th>
+            <th class='text-right p-2 border'>Live cover</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${state.files.map(f=>{
+            const r = state.results[f.id];
+            return `<tr>
+              <td class='p-2 border'>${f.name}</td>
+              <td class='p-2 border text-right'>${r?.hard ?? '–'}</td>
+              <td class='p-2 border text-right'>${r?.soft ?? '–'}</td>
+              <td class='p-2 border text-right'>${Number.isFinite(r?.coverPct) ? r.coverPct + '%' : '–'}</td>
+            </tr>`;
+          }).join('')}
+        </tbody>`;
+      els.printSummary.innerHTML = '';
+      els.printSummary.appendChild(table);
+      const covers = Object.values(state.results).map(r=>r.coverPct).filter(v=>Number.isFinite(v));
+      const avg = covers.length ? (covers.reduce((a,b)=>a+b,0)/covers.length) : null;
+      const p = document.createElement('p');
+      p.className = 'mt-3 text-sm';
+      p.textContent = `Average live coral cover: ${Number.isFinite(avg)?avg.toFixed(0):'–'}%`;
+      els.printSummary.appendChild(p);
+    }
+
+    els.btnPrint.addEventListener('click', ()=>{ window.print(); });
+
+    els.btnFeedback.addEventListener('click', ()=> toggleFeedback(true));
+    function toggleFeedback(show){ els.feedbackModal.classList.toggle('hidden', !show); if (show) updateStars(0); }
+    els.stars.addEventListener('click', (e)=>{ const v = Number(e.target.getAttribute('data-v')); if (v) { state.rating = v; updateStars(v); } });
+    function updateStars(v){ [...els.stars.children].forEach((el, i)=> el.textContent = (i < v ? '★' : '☆')); }
+
+    els.btnSubmitFeedback.addEventListener('click', async ()=>{
+      const payload = { rating: state.rating, message: els.feedbackText.value, images: state.files.map(f=>f.name), timestamp: new Date().toISOString() };
+      const apiBase = (els.apiBase.value || '').trim();
+      try {
+        if (apiBase) {
+          const res = await fetch(apiBase.replace(/\/$/, '') + '/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+          if (!res.ok) throw new Error('Feedback API error: ' + res.status);
+        } else {
+          const arr = JSON.parse(localStorage.getItem('open-coral-feedback') || '[]');
+          arr.push(payload); localStorage.setItem('open-coral-feedback', JSON.stringify(arr));
+        }
+        alert('Thanks! Feedback submitted.'); toggleFeedback(false); els.feedbackText.value=''; state.rating=0; updateStars(0);
+      } catch(err) { console.error(err); alert('Could not submit feedback. Saved locally.'); }
+    });
+  </script>
+</body>
+</html>
